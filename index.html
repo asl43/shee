@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Formulário → Google Sheets</title>
+  <style>
+    :root{--bg:#e9f2ff;--card:#ffffff;--accent:#0b63d6}
+    body{font-family:Inter,system-ui,Segoe UI,Roboto,"Helvetica Neue",Arial;margin:0;background:var(--bg);color:#222}
+    .wrap{max-width:920px;margin:40px auto;padding:24px}
+    header{display:flex;align-items:center;gap:16px}
+    h1{margin:0;font-size:20px}
+    p.lead{color:#33475b;margin:6px 0 18px}
+    .card{background:var(--card);border-radius:12px;padding:18px;box-shadow:0 6px 18px rgba(11,99,214,0.06)}
+    label{display:block;margin:8px 0 6px;font-weight:600;font-size:13px}
+    input[type=text], textarea, select{width:100%;padding:10px;border-radius:8px;border:1px solid #e1e8f0;font-size:14px}
+    .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+    .actions{display:flex;gap:8px;align-items:center;margin-top:12px}
+    button{background:var(--accent);color:#fff;padding:10px 12px;border-radius:10px;border:0;cursor:pointer}
+    button.ghost{background:transparent;color:var(--accent);border:1px solid rgba(11,99,214,0.12)}
+    small{color:#556;display:block;margin-top:8px}
+    .dynamic-list{margin-top:10px}
+    .dyn-item{display:flex;gap:8px;margin-bottom:8px}
+    .dyn-item input{flex:1}
+    .status{margin-top:12px;padding:10px;border-radius:8px;font-size:14px}
+    .status.ok{background:#e6faf0;color:#0b7a4a}
+    .status.err{background:#ffeaea;color:#a00}
+    footer{margin-top:18px;color:#556;font-size:13px}
+    @media (max-width:640px){.row{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <svg width="42" height="42" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><rect width="24" height="24" rx="6" fill="#0b63d6"/><path d="M7 12h10M7 8h10M7 16h6" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div>
+        <h1>Enviar dados para Google Sheets</h1>
+        <p class="lead">Formulário simples com campos fixos + campos dinâmicos — qualquer dado que adicionar será enviado à sua planilha.</p>
+      </div>
+    </header>
+
+    <div class="card" style="margin-top:16px">
+      <label for="gsUrl">URL do Web App (Google Apps Script)</label>
+      <input id="gsUrl" type="text" placeholder="Cole aqui a URL do seu Web App (ex: https://script.google.com/macros/s/AKfy.../exec)" />
+      <small>Substitua pelo link do seu Apps Script publicado como Web App (tem instruções no final do arquivo).</small>
+    </div>
+
+    <form id="mainForm" class="card" style="margin-top:16px">
+      <label for="nome">Nome</label>
+      <input id="nome" name="nome" type="text" placeholder="Nome completo" />
+
+      <div class="row" style="margin-top:8px">
+        <div>
+          <label for="email">E-mail</label>
+          <input id="email" name="email" type="text" placeholder="seu@exemplo.com" />
+        </div>
+        <div>
+          <label for="telefone">Telefone</label>
+          <input id="telefone" name="telefone" type="text" placeholder="(xx) xxxxx-xxxx" />
+        </div>
+      </div>
+
+      <label for="obs">Observações / descrição</label>
+      <textarea id="obs" name="observacoes" rows="4" placeholder="Digite algo..."></textarea>
+
+      <div style="margin-top:12px">
+        <label>Campos Dinâmicos (chave → valor)</label>
+        <div id="dynamicList" class="dynamic-list"></div>
+        <div class="actions">
+          <button type="button" id="addField">+ Adicionar campo</button>
+          <button type="button" class="ghost" id="clearFields">Limpar campos</button>
+        </div>
+        <small>Use campos dinâmicos para enviar qualquer informação extra (ex: placa, setor, prioridade...)</small>
+      </div>
+
+      <div class="actions" style="margin-top:18px">
+        <button id="sendBtn" type="submit">Enviar para Google Sheets</button>
+        <button id="resetBtn" type="button" class="ghost">Limpar formulário</button>
+      </div>
+
+      <div id="status" class="status" style="display:none"></div>
+
+      <footer>
+        <strong>Observação:</strong> para receber respostas CORS corretamente configure o Apps Script conforme mostrado nas instruções dentro deste arquivo.
+      </footer>
+    </form>
+
+  </div>
+
+  <script>
+    // --- Config (não salvar aqui quando for usar) ---
+    // O usuário deve colar a URL do Web App no campo acima (gsUrl).
+
+    const form = document.getElementById('mainForm');
+    const addFieldBtn = document.getElementById('addField');
+    const dynamicList = document.getElementById('dynamicList');
+    const clearFieldsBtn = document.getElementById('clearFields');
+    const statusBox = document.getElementById('status');
+    const sendBtn = document.getElementById('sendBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const gsUrlInput = document.getElementById('gsUrl');
+
+    function showStatus(text, ok=true){
+      statusBox.style.display = 'block';
+      statusBox.className = 'status ' + (ok? 'ok':'err');
+      statusBox.textContent = text;
+    }
+
+    function clearStatus(){ statusBox.style.display='none'; }
+
+    function createDynItem(key='', value=''){
+      const wrap = document.createElement('div'); wrap.className='dyn-item';
+      const k = document.createElement('input'); k.type='text'; k.placeholder='chave (ex: placa)'; k.value = key;
+      const v = document.createElement('input'); v.type='text'; v.placeholder='valor (ex: ABC-1234)'; v.value = value;
+      const del = document.createElement('button'); del.type='button'; del.textContent='Rem'; del.className='ghost';
+      del.onclick = ()=>{ wrap.remove(); };
+      wrap.appendChild(k); wrap.appendChild(v); wrap.appendChild(del);
+      dynamicList.appendChild(wrap);
+    }
+
+    addFieldBtn.addEventListener('click', ()=> createDynItem());
+    clearFieldsBtn.addEventListener('click', ()=> dynamicList.innerHTML='');
+    resetBtn.addEventListener('click', ()=>{ form.reset(); dynamicList.innerHTML=''; clearStatus(); });
+
+    // transform form + dynamic fields into an object
+    function collectData(){
+      const data = {};
+      const fm = new FormData(form);
+      for(const [k,v] of fm.entries()){
+        if(v && v.trim() !== '') data[k] = v.trim();
+      }
+      // dynamic fields
+      const dyn = dynamicList.querySelectorAll('.dyn-item');
+      dyn.forEach(item=>{
+        const inputs = item.querySelectorAll('input');
+        const key = inputs[0].value.trim();
+        const val = inputs[1].value.trim();
+        if(key) data[key] = val;
+      });
+      // timestamp by default
+      data._submitted_at = new Date().toISOString();
+      return data;
+    }
+
+    // send to Apps Script Web App
+    async function postToScript(url, payload){
+      // NOTE: se você implantar o Web App com "Anyone, even anonymous" e o Apps Script
+      // retornar JSON com ContentService, então a requisição abaixo funcionará normalmente.
+      // Caso enfrente erro de CORS, verifique as instruções do Apps Script (estão no final do arquivo).
+
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+
+      // tentamos ler o JSON; se o deploy foi feito com "no-cors" a resposta pode ser vazia.
+      let json = null;
+      try{ json = await res.json(); }catch(e){ /* resposta vazia ou não-JSON */ }
+      return {status: res.status, ok: res.ok, json};
+    }
+
+    form.addEventListener('submit', async (ev)=>{
+      ev.preventDefault(); clearStatus();
+      const url = gsUrlInput.value.trim();
+      if(!url){ showStatus('Coloque a URL do Web App no campo acima.', false); return; }
+      const data = collectData();
+      showStatus('Enviando...');
+      sendBtn.disabled = true;
+      try{
+        const resp = await postToScript(url, data);
+        if(resp.ok){
+          showStatus('Enviado com sucesso ✅');
+          form.reset(); dynamicList.innerHTML='';
+        } else {
+          showStatus('Resposta do servidor: ' + resp.status + (resp.json? ' — ' + JSON.stringify(resp.json) : ''), false);
+        }
+      }catch(err){
+        showStatus('Erro ao enviar: ' + (err.message || err), false);
+      }finally{ sendBtn.disabled = false; }
+    });
+
+    // Inicializa com 1 campo dinâmico de exemplo
+    createDynItem('placa','');
+
+  </script>
+
+  <!--
+    ===== INSTRUÇÕES RÁPIDAS PARA O APPS SCRIPT (Google Apps Script) =====
+    1) No Google Drive crie um novo Projeto de Apps Script (https://script.google.com).
+    2) Substitua SHEET_ID abaixo pelo ID da sua planilha (parte da URL do Sheets).
+    3) Cole este código no editor e salve.
+
+    // Código do Apps Script (colar como Code.gs)
+    function doPost(e){
+      try{
+        var contents = e.postData && e.postData.contents ? JSON.parse(e.postData.contents) : e.parameter;
+        var ss = SpreadsheetApp.openById('SHEET_ID'); // substitua
+        var sh = ss.getSheetByName('Sheet1') || ss.getSheets()[0];
+        // Insere: timestamp + JSON completo em uma célula
+        sh.appendRow([new Date(), JSON.stringify(contents)]);
+        return ContentService.createTextOutput(JSON.stringify({result:'ok'})).setMimeType(ContentService.MimeType.JSON);
+      }catch(err){
+        return ContentService.createTextOutput(JSON.stringify({result:'error', message:err.message})).setMimeType(ContentService.MimeType.JSON);
+      }
+    }
+
+    4) Clique em "Publicar" → "Implantar como aplicativo da web" (ou "Deploy" → "New deployment")
+       - Defina o acesso como: "Anyone" (ou "Anyone, even anonymous") se quiser permitir envios sem autenticação.
+       - Copie a URL do Web App e cole no campo "URL do Web App" do HTML acima.
+
+    5) Teste enviando o formulário. Os dados serão acrescentados em uma nova linha com timestamp + JSON.
+
+    Observações:
+      • Se quiser mapear cada campo em colunas separadas, modifique o Apps Script para extrair chaves e escrever colunas específicas.
+      • Para evitar problemas de CORS, retorne JSON usando ContentService (como no exemplo). Se ainda houver bloqueio, verifique as configurações de deploy ou use um proxy seguro.
+
+    ===== FIM DAS INSTRUÇÕES =====
+  -->
+</body>
+</html>
